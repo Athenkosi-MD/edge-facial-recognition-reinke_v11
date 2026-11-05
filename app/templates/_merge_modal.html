@@ -1,0 +1,87 @@
+{# Merge duplicate drivers. Include once per page, then call openMergeModal(driverId, name).
+   The driver opened is the DUPLICATE: it is retired (status Deleted) and its sightings, photos and
+   cab snapshots move to the driver picked here. #}
+<style>
+  .mg-modal { display:none; position:fixed; inset:0; background:rgba(5,12,25,.55); z-index:9998; align-items:center; justify-content:center; padding:16px; }
+  .mg-modal.open { display:flex; }
+  .mg-box { background:var(--surface); border-radius:14px; padding:22px; width:100%; max-width:520px; max-height:92vh; overflow:auto; box-shadow:0 20px 60px rgba(0,0,0,.35); }
+  .mg-list { max-height:240px; overflow:auto; border:1px solid var(--border); border-radius:10px; margin-top:8px; }
+  .mg-item { padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--border); font-size:13px; display:flex; justify-content:space-between; gap:10px; }
+  .mg-item:last-child { border-bottom:none; }
+  .mg-item:hover { background:var(--surface2); }
+  .mg-item.sel { background:var(--accent-pale); outline:2px solid var(--accent); outline-offset:-2px; }
+  .mg-item small { color:var(--text-dim); }
+</style>
+<div class="mg-modal" id="mergeModal" role="dialog" aria-modal="true" aria-labelledby="mgTitle">
+  <div class="mg-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div id="mgTitle" style="font-family:var(--font-head);font-size:18px;font-weight:800;">Merge duplicate driver</div>
+      <button onclick="closeMergeModal()" aria-label="Close" style="border:none;background:none;font-size:24px;cursor:pointer;color:var(--text-dim);">×</button>
+    </div>
+    <div class="alert alert-warning" style="margin:0 0 14px;"><div>
+      <strong id="mgSource"></strong> is the <strong>duplicate</strong>. It will be retired (status <em>Deleted</em>) and its
+      sightings, photos and cab snapshots move to the driver you pick below - the one you want to <strong>keep</strong>.
+    </div></div>
+    <label class="form-label">Driver to keep</label>
+    <input class="form-control" id="mgSearch" placeholder="Search name or DRV id" autocomplete="off">
+    <div class="mg-list" id="mgList"><div class="mg-item" style="color:var(--text-dim);">Loading…</div></div>
+    <div class="form-group" style="margin-top:12px;">
+      <label class="form-label">Note <span style="color:var(--text-dim);font-weight:400;">(optional)</span></label>
+      <input class="form-control" id="mgNote" placeholder="e.g. Same person - enrolled twice" maxlength="200">
+    </div>
+    <div id="mgError" style="color:var(--danger);font-size:12px;min-height:16px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+      <button class="btn btn-secondary" onclick="closeMergeModal()">Cancel</button>
+      <button class="btn btn-primary" id="mgSubmit" onclick="submitMerge()" disabled>Merge into selected</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  let src = null, picked = null, timer = null;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  async function load(q) {
+    const r = await fetch(`/api/drivers/search?q=${encodeURIComponent(q || '')}&exclude=${encodeURIComponent(src)}`);
+    const d = await r.json().catch(() => ({drivers: []}));
+    $('mgList').innerHTML = (d.drivers || []).length ? d.drivers.map(x => `
+      <div class="mg-item${x.driver_id === picked ? ' sel' : ''}" data-id="${esc(x.driver_id)}">
+        <span>${esc(x.name)} <small>${esc(x.driver_id)}</small></span><small>${esc(x.state)} · ${x.photo_count} photos${x.last_seen ? ' · last seen ' + esc(x.last_seen) : ''}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}</small>
+      </div>`).join('') : '<div class="mg-item" style="color:var(--text-dim);">No matching drivers</div>';
+  }
+  $('mgList').addEventListener('click', e => {
+    const it = e.target.closest('.mg-item[data-id]'); if (!it) return;
+    picked = it.dataset.id; $('mgSubmit').disabled = false;
+    $('mgList').querySelectorAll('.mg-item').forEach(n => n.classList.toggle('sel', n === it));
+  });
+  $('mgSearch').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => load($('mgSearch').value), 250); });
+
+  window.openMergeModal = function (id, name) {
+    src = id; picked = null;
+    $('mgSource').textContent = name ? `${name} (${id})` : id;
+    $('mgSearch').value = ''; $('mgNote').value = ''; $('mgError').textContent = '';
+    $('mgSubmit').disabled = true;
+    $('mergeModal').classList.add('open'); load('');
+    setTimeout(() => $('mgSearch').focus(), 50);
+  };
+  window.closeMergeModal = function () { $('mergeModal').classList.remove('open'); src = picked = null; };
+  window.submitMerge = async function () {
+    if (!src || !picked) return;
+    const btn = $('mgSubmit'); btn.disabled = true; $('mgError').textContent = '';
+    try {
+      const r = await fetch(`/api/drivers/${encodeURIComponent(src)}/merge`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({target_driver_id: picked, note: $('mgNote').value.trim()})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+      const keep = picked;
+      closeMergeModal();
+      showToast('Merged - sightings and photos moved to the kept driver', 'success');
+      setTimeout(() => { location.href = window.MERGE_REDIRECT_TO_TARGET ? `/drivers/${encodeURIComponent(keep)}` : location.href; }, 900);
+    } catch (e) { $('mgError').textContent = e.message; btn.disabled = false; }
+  };
+  $('mergeModal').addEventListener('click', e => { if (e.target.id === 'mergeModal') closeMergeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMergeModal(); });
+})();
+</script>
