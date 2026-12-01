@@ -32,21 +32,22 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    # Remote Postgres (over the public internet) silently drops idle SSL connections.
-    # Without these, a stale pooled connection raises "SSL error: decryption failed
-    # or bad record mac" and hangs the gunicorn worker until it is killed.
+    # Remote Postgres over the public internet: idle pooled connections get
+    # silently dropped by firewalls/NAT, and the next query then hangs until
+    # gunicorn kills the worker. These options make the pool detect/avoid that.
     SQLALCHEMY_ENGINE_OPTIONS = {
-        'pool_pre_ping': True,      # test each connection before use, reconnect if dead
-        'pool_recycle': 280,        # retire connections before the server/firewall drops them
-        'pool_size': 5,
-        'max_overflow': 5,
+        'pool_pre_ping': True,     # test a connection before using it, replace if dead
+        'pool_recycle': 240,       # retire connections before idle timeouts hit
+        'pool_size': 3,
+        'max_overflow': 2,
         'pool_timeout': 30,
         'connect_args': {
             'connect_timeout': 10,
             'keepalives': 1,
             'keepalives_idle': 30,
             'keepalives_interval': 10,
-            'keepalives_count': 5,
+            'keepalives_count': 3,
+            'options': '-c statement_timeout=60000',   # fail a stuck query at 60s, before gunicorn's 120s
         },
     }
 
