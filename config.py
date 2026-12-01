@@ -32,6 +32,24 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Remote Postgres (over the public internet) silently drops idle SSL connections.
+    # Without these, a stale pooled connection raises "SSL error: decryption failed
+    # or bad record mac" and hangs the gunicorn worker until it is killed.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        'pool_pre_ping': True,      # test each connection before use, reconnect if dead
+        'pool_recycle': 280,        # retire connections before the server/firewall drops them
+        'pool_size': 5,
+        'max_overflow': 5,
+        'pool_timeout': 30,
+        'connect_args': {
+            'connect_timeout': 10,
+            'keepalives': 1,
+            'keepalives_idle': 30,
+            'keepalives_interval': 10,
+            'keepalives_count': 5,
+        },
+    }
+
     # Local folders kept for videos (not stored in R2)
     VIDEOS_FOLDER = os.path.join(BASE_DIR, 'data', 'videos')
 
